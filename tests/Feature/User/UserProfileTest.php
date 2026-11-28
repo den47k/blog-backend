@@ -102,6 +102,17 @@ class UserProfileTest extends TestCase
         }
     }
 
+    public function test_avatar_can_be_up_to_5_megabytes(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAsUser($user);
+
+        $this->uploadAvatar($user, UploadedFile::fake()->image('max.jpg')->size(5120))->assertOk();
+        $this->uploadAvatar($user, UploadedFile::fake()->image('big.jpg')->size(5121))
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('avatar');
+    }
+
     public function test_avatar_must_be_an_image(): void
     {
         $user = User::factory()->create();
