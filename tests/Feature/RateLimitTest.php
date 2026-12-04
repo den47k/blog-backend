@@ -41,7 +41,6 @@ class RateLimitTest extends TestCase
         }
 
         $this->postJson('/api/auth/2fa/disable', ['password' => 'wrong'])->assertTooManyRequests();
-        // The limit is shared by every endpoint that takes the password.
         $this->postJson('/api/auth/2fa/recovery-codes', ['password' => 'wrong'])->assertTooManyRequests();
     }
 
@@ -70,5 +69,24 @@ class RateLimitTest extends TestCase
         }
 
         $this->getJson('/api/users/search?query=al')->assertTooManyRequests();
+    }
+
+    public function test_retry_after_header_is_exposed_to_browsers(): void
+    {
+        $this->actingAsUser(User::factory()->create());
+
+        for ($i = 0; $i < 30; $i++) {
+            $this->getJson('/api/users/search?query=al');
+        }
+
+        $response = $this->withHeaders(['Origin' => 'http://localhost:5173'])
+            ->getJson('/api/users/search?query=al')
+            ->assertTooManyRequests()
+            ->assertHeader('Retry-After');
+
+        $this->assertStringContainsStringIgnoringCase(
+            'Retry-After',
+            (string) $response->headers->get('Access-Control-Expose-Headers'),
+        );
     }
 }

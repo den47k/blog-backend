@@ -93,6 +93,7 @@ class StorageTest extends TestCase
 
     public function test_urls_stay_the_same_within_a_day(): void
     {
+        $this->travelTo(now()->startOfDay()->addHours(9));
         $path = "avatars/{$this->author->id}/small.jpg";
         $first = $this->signed($path);
 
