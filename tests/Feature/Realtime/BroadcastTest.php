@@ -426,6 +426,79 @@ class BroadcastTest extends TestCase
         $this->assertCount(2, Storage::disk('s3')->allFiles());
     }
 
+    // --------------------------------------------------------- user updated
+
+    public function test_renaming_publishes_user_updated_to_joined_co_participants_and_self(): void
+    {
+        $third = User::factory()->create();
+        $this->privateConversation($this->author, $third);
+        $stranger = User::factory()->create();
+
+        $this->actingAsUser($this->author)
+            ->patchJson("/api/users/{$this->author->id}", ['name' => 'Renamed'])
+            ->assertOk();
+
+        $publications = $this->centrifugoPublicationsOf('user.updated');
+        $this->assertCount(1, $publications);
+        $this->assertChannels(
+            [...$this->participantChannels(), "user:{$third->id}"],
+            $publications[0],
+        );
+        $this->assertNotContains("user:{$stranger->id}", $publications[0]['channels']);
+
+        $payload = $publications[0]['data']['data'];
+        $this->assertKeys(['user'], $payload);
+        $this->assertKeys(['id', 'name', 'tag', 'avatar'], $payload['user']);
+        $this->assertSame($this->author->id, $payload['user']['id']);
+        $this->assertSame('Renamed', $payload['user']['name']);
+    }
+
+    public function test_uploading_and_deleting_an_avatar_publish_user_updated(): void
+    {
+        $this->actingAsUser($this->author)
+            ->post("/api/users/{$this->author->id}/avatar", [
+                'avatar' => UploadedFile::fake()->image('me.png', 400, 400),
+            ], ['Accept' => 'application/json'])
+            ->assertOk();
+
+        $this->deleteJson("/api/users/{$this->author->id}/avatar")->assertOk();
+
+        $publications = $this->centrifugoPublicationsOf('user.updated');
+        $this->assertCount(2, $publications);
+        $this->assertChannels($this->participantChannels(), $publications[0]);
+        $this->assertIsString($publications[0]['data']['data']['user']['avatar']['small']);
+        $this->assertNull($publications[1]['data']['data']['user']['avatar']);
+    }
+
+    public function test_user_updated_skips_people_who_have_not_joined(): void
+    {
+        $hidden = User::factory()->create();
+        $this->privateConversation($this->author, $hidden, joined: false);
+
+        $this->actingAsUser($this->author)
+            ->patchJson("/api/users/{$this->author->id}", ['name' => 'Renamed'])
+            ->assertOk();
+
+        $publications = $this->centrifugoPublicationsOf('user.updated');
+        $this->assertCount(1, $publications);
+        $this->assertChannels($this->participantChannels(), $publications[0]);
+    }
+
+    public function test_a_rejected_profile_update_publishes_nothing(): void
+    {
+        $this->actingAsUser($this->author)
+            ->patchJson("/api/users/{$this->author->id}", ['name' => 'ab'])
+            ->assertUnprocessable();
+
+        $this->patchJson("/api/users/{$this->recipient->id}", ['name' => 'Hacked'])
+            ->assertForbidden();
+
+        $this->deleteJson("/api/users/{$this->recipient->id}/avatar")
+            ->assertForbidden();
+
+        $this->assertSame([], $this->centrifugoPublicationsOf('user.updated'));
+    }
+
     // ------------------------------------------------- centrifugo unavailable
 
     public function test_sending_a_message_succeeds_when_centrifugo_is_unreachable(): void

@@ -58,6 +58,19 @@ class ParticipantRepository
             ->pluck('user');
     }
 
+    public function joinedCoParticipantIds(User $user): array
+    {
+        return Participant::query()
+            ->whereNotNull('joined_at')
+            ->where('user_id', '!=', $user->id)
+            ->whereIn('conversation_id', Participant::query()
+                ->where('user_id', $user->id)
+                ->select('conversation_id'))
+            ->distinct()
+            ->pluck('user_id')
+            ->all();
+    }
+
     public function markAllUnjoined(Conversation $conversation): void
     {
         $conversation->participants()->update(['joined_at' => null]);
