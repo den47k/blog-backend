@@ -37,8 +37,14 @@ class MessageService
             ? $this->attachmentService->upload($conversation->id, $messageId, $data['attachment'])
             : null;
 
+        $committed = false;
+
         try {
-            $message = DB::transaction(function () use ($conversation, $user, $data, $messageId, $fileData) {
+            $message = DB::transaction(function () use ($conversation, $user, $data, $messageId, $fileData, &$committed) {
+                DB::afterCommit(function () use (&$committed) {
+                    $committed = true;
+                });
+
                 $this->conversationRepository->lockForUpdate($conversation);
 
                 $message = $this->messageRepository->create($conversation, $user->id, $data['content'] ?? null, $messageId);
@@ -78,7 +84,7 @@ class MessageService
                 return $message;
             });
         } catch (Throwable $e) {
-            if ($fileData !== null) {
+            if ($fileData !== null && ! $committed) {
                 $this->attachmentService->deletePaths($fileData);
             }
 

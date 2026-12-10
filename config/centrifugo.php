@@ -18,4 +18,6 @@ return [
     ],
 
     'http_timeout' => (int) env('CENTRIFUGO_HTTP_TIMEOUT', 3),
+
+    'http_connect_timeout' => (float) env('CENTRIFUGO_HTTP_CONNECT_TIMEOUT', 1),
 ];

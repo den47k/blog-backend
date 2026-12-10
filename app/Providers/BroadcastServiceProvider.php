@@ -21,6 +21,7 @@ class BroadcastServiceProvider extends ServiceProvider
                 connectionTokenTtl: (int) ($config['connection_token_ttl'] ?? 3600),
                 subscriptionTokenTtl: (int) ($config['subscription_token_ttl'] ?? 900),
                 httpTimeout: (int) ($config['http_timeout'] ?? 3),
+                httpConnectTimeout: (float) ($config['http_connect_timeout'] ?? 1),
             );
         });
     }

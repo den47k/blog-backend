@@ -3,6 +3,7 @@
 namespace App\Services\Realtime;
 
 use Firebase\JWT\JWT;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -15,6 +16,7 @@ class CentrifugoClient
         private readonly int $connectionTokenTtl,
         private readonly int $subscriptionTokenTtl,
         private readonly int $httpTimeout,
+        private readonly float $httpConnectTimeout,
     ) {}
 
     public function broadcast(array $channels, array $data): void
@@ -45,11 +47,21 @@ class CentrifugoClient
 
     private function call(string $method, array $params): void
     {
-        $response = Http::withHeaders($this->headers())
-            ->timeout($this->httpTimeout)
-            ->acceptJson()
-            ->asJson()
-            ->post(rtrim($this->url, '/').'/api/'.$method, $params);
+        try {
+            $response = Http::withHeaders($this->headers())
+                ->connectTimeout($this->httpConnectTimeout)
+                ->timeout($this->httpTimeout)
+                ->acceptJson()
+                ->asJson()
+                ->post(rtrim($this->url, '/').'/api/'.$method, $params);
+        } catch (ConnectionException $e) {
+            Log::warning('Centrifugo unreachable', [
+                'method' => $method,
+                'error' => $e->getMessage(),
+            ]);
+
+            return;
+        }
 
         if ($response->failed()) {
             Log::warning('Centrifugo HTTP error', [

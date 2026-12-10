@@ -24,6 +24,8 @@ abstract class TestCase extends BaseTestCase
 
     private const TEST_REDIS_DB = 15;
 
+    private bool $centrifugoReachable = true;
+
     /**
      * Runs before RefreshDatabase gets a chance to migrate anything, so a
      * misconfigured environment can never wipe the development data.
@@ -43,10 +45,17 @@ abstract class TestCase extends BaseTestCase
 
         Http::preventStrayRequests();
         Http::fake([
-            $this->centrifugoUrl().'/*' => Http::response(['result' => new \stdClass]),
+            $this->centrifugoUrl().'/*' => fn () => $this->centrifugoReachable
+                ? Http::response(['result' => new \stdClass])
+                : Http::failedConnection(),
         ]);
 
         Storage::fake('s3');
+    }
+
+    protected function centrifugoUnreachable(): void
+    {
+        $this->centrifugoReachable = false;
     }
 
     protected function actingAsUser(User $user): static

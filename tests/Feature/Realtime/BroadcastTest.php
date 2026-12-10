@@ -4,9 +4,11 @@ namespace Tests\Feature\Realtime;
 
 use App\Models\Conversation;
 use App\Models\Message;
+use App\Events\Message\MessageCreated;
 use App\Models\User;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
@@ -421,6 +423,96 @@ class BroadcastTest extends TestCase
         $this->assertSame([], $this->centrifugoPublicationsOf('message.deleted'));
         $this->assertDatabaseHas('messages', ['id' => $messageId]);
         $this->assertSame($messageId, $this->conversation->fresh()->last_message_id);
+        $this->assertCount(2, Storage::disk('s3')->allFiles());
+    }
+
+    // ------------------------------------------------- centrifugo unavailable
+
+    public function test_sending_a_message_succeeds_when_centrifugo_is_unreachable(): void
+    {
+        $this->centrifugoUnreachable();
+
+        $messageId = $this->actingAsUser($this->author)
+            ->postJson("/api/conversations/{$this->conversation->id}/messages", ['content' => 'hello'])
+            ->assertCreated()
+            ->json('data.message.id');
+
+        $this->assertDatabaseHas('messages', ['id' => $messageId, 'content' => 'hello']);
+        $this->assertSame($messageId, $this->conversation->fresh()->last_message_id);
+    }
+
+    public function test_sending_an_attachment_keeps_its_files_when_centrifugo_is_unreachable(): void
+    {
+        $this->centrifugoUnreachable();
+
+        $messageId = $this->actingAsUser($this->author)
+            ->post("/api/conversations/{$this->conversation->id}/messages", [
+                'attachment' => UploadedFile::fake()->image('photo.jpg', 640, 480),
+            ], ['Accept' => 'application/json'])
+            ->assertCreated()
+            ->json('data.message.id');
+
+        $this->assertDatabaseHas('message_attachments', ['message_id' => $messageId]);
+        $this->assertCount(2, Storage::disk('s3')->allFiles());
+    }
+
+    public function test_first_message_in_a_hidden_conversation_succeeds_when_centrifugo_is_unreachable(): void
+    {
+        $recipient = User::factory()->create();
+        $conversation = $this->privateConversation($this->author, $recipient, joined: false);
+        $this->centrifugoUnreachable();
+
+        $this->actingAsUser($this->author)
+            ->postJson("/api/conversations/{$conversation->id}/messages", ['content' => 'hi'])
+            ->assertCreated();
+
+        $this->assertDatabaseMissing('participants', [
+            'conversation_id' => $conversation->id,
+            'joined_at' => null,
+        ]);
+    }
+
+    public function test_editing_and_deleting_a_message_succeed_when_centrifugo_is_unreachable(): void
+    {
+        $messageId = $this->actingAsUser($this->author)
+            ->postJson("/api/conversations/{$this->conversation->id}/messages", ['content' => 'before'])
+            ->assertCreated()
+            ->json('data.message.id');
+
+        $this->centrifugoUnreachable();
+
+        $this->patchJson("/api/conversations/{$this->conversation->id}/messages/{$messageId}", ['content' => 'after'])
+            ->assertOk();
+        $this->assertDatabaseHas('messages', ['id' => $messageId, 'content' => 'after']);
+
+        $this->deleteJson("/api/conversations/{$this->conversation->id}/messages/{$messageId}")
+            ->assertOk();
+        $this->assertDatabaseMissing('messages', ['id' => $messageId]);
+    }
+
+    public function test_deleting_a_conversation_succeeds_when_centrifugo_is_unreachable(): void
+    {
+        $this->centrifugoUnreachable();
+
+        $this->actingAsUser($this->author)
+            ->deleteJson("/api/conversations/{$this->conversation->id}")
+            ->assertSuccessful();
+
+        $this->assertDatabaseMissing('conversations', ['id' => $this->conversation->id]);
+    }
+
+    public function test_an_after_commit_failure_does_not_delete_a_saved_attachment(): void
+    {
+        Event::listen(MessageCreated::class, fn () => throw new RuntimeException('forced'));
+
+        $this->actingAsUser($this->author)
+            ->post("/api/conversations/{$this->conversation->id}/messages", [
+                'attachment' => UploadedFile::fake()->image('photo.jpg', 640, 480),
+            ], ['Accept' => 'application/json'])
+            ->assertServerError();
+
+        $this->assertDatabaseCount('messages', 1);
+        $this->assertDatabaseCount('message_attachments', 1);
         $this->assertCount(2, Storage::disk('s3')->allFiles());
     }
 
