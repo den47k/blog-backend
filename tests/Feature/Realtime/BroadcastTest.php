@@ -2,9 +2,9 @@
 
 namespace Tests\Feature\Realtime;
 
+use App\Events\Message\MessageCreated;
 use App\Models\Conversation;
 use App\Models\Message;
-use App\Events\Message\MessageCreated;
 use App\Models\User;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
