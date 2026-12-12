@@ -5,6 +5,7 @@ namespace Tests\Feature\Realtime;
 use App\Models\User;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class RealtimeTokenTest extends TestCase
@@ -66,6 +67,52 @@ class RealtimeTokenTest extends TestCase
         $this->actingAsUser($user)
             ->postJson('/api/realtime/subscribe', ['channel' => "user:{$other->id}"])
             ->assertForbidden();
+    }
+
+    public function test_joined_participant_can_subscribe_to_the_typing_channel(): void
+    {
+        $user = User::factory()->create();
+        $conversation = $this->privateConversation($user, User::factory()->create());
+        $channel = "typing:{$conversation->id}";
+
+        $response = $this->actingAsUser($user)
+            ->postJson('/api/realtime/subscribe', ['channel' => $channel])
+            ->assertOk()
+            ->assertJsonPath('channel', $channel);
+
+        $claims = $this->decode($response->json('token'));
+
+        $this->assertSame($user->id, $claims['sub']);
+        $this->assertSame($channel, $claims['channel']);
+    }
+
+    public function test_non_participant_cannot_subscribe_to_the_typing_channel(): void
+    {
+        $conversation = $this->privateConversation(User::factory()->create(), User::factory()->create());
+
+        $this->actingAsUser(User::factory()->create())
+            ->postJson('/api/realtime/subscribe', ['channel' => "typing:{$conversation->id}"])
+            ->assertForbidden();
+    }
+
+    public function test_participant_who_has_not_joined_cannot_subscribe_to_the_typing_channel(): void
+    {
+        $user = User::factory()->create();
+        $conversation = $this->privateConversation($user, User::factory()->create(), joined: false);
+
+        $this->actingAsUser($user)
+            ->postJson('/api/realtime/subscribe', ['channel' => "typing:{$conversation->id}"])
+            ->assertForbidden();
+    }
+
+    public function test_typing_channel_for_an_unknown_conversation_is_rejected(): void
+    {
+        $this->actingAsUser(User::factory()->create());
+
+        foreach (['typing:'.Str::uuid(), 'typing:not-a-uuid', 'typing:'] as $channel) {
+            $this->postJson('/api/realtime/subscribe', ['channel' => $channel])
+                ->assertForbidden();
+        }
     }
 
     public function test_the_removed_conversation_namespace_is_rejected_even_for_participants(): void

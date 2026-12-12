@@ -32,6 +32,15 @@ class ParticipantRepository
             ->exists();
     }
 
+    public function isJoined(string $conversationId, string $userId): bool
+    {
+        return Participant::query()
+            ->where('conversation_id', $conversationId)
+            ->where('user_id', $userId)
+            ->whereNotNull('joined_at')
+            ->exists();
+    }
+
     public function markJoined(Participant $participant): void
     {
         $participant->update(['joined_at' => now()]);

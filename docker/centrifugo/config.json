@@ -8,6 +8,13 @@
             "presence": false,
             "history_size": 0,
             "allow_subscribe_for_client": false
+        },
+        {
+            "name": "typing",
+            "presence": false,
+            "history_size": 0,
+            "allow_subscribe_for_client": false,
+            "allow_publish_for_subscriber": true
         }
     ]
 }
