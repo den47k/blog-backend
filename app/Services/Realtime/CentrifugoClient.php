@@ -28,12 +28,28 @@ class CentrifugoClient
         $this->call('broadcast', ['channels' => array_values($channels), 'data' => $data]);
     }
 
-    public function generateConnectionToken(string $userId): string
+    public function subscribe(string $userId, string $channel): void
     {
-        return JWT::encode([
+        $this->call('subscribe', ['user' => $userId, 'channel' => $channel]);
+    }
+
+    public function unsubscribe(string $userId, string $channel): void
+    {
+        $this->call('unsubscribe', ['user' => $userId, 'channel' => $channel]);
+    }
+
+    public function generateConnectionToken(string $userId, array $channels = []): string
+    {
+        $claims = [
             'sub' => $userId,
             'exp' => time() + $this->connectionTokenTtl,
-        ], $this->tokenHmacSecret, 'HS256');
+        ];
+
+        if ($channels !== []) {
+            $claims['channels'] = array_values($channels);
+        }
+
+        return JWT::encode($claims, $this->tokenHmacSecret, 'HS256');
     }
 
     public function generateSubscriptionToken(string $userId, string $channel): string

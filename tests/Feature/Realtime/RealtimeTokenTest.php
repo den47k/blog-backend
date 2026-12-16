@@ -31,6 +31,7 @@ class RealtimeTokenTest extends TestCase
 
         $this->assertSame($user->id, $claims['sub']);
         $this->assertArrayNotHasKey('channel', $claims);
+        $this->assertArrayNotHasKey('channels', $claims);
         $this->assertEqualsWithDelta(time() + 3600, $claims['exp'], 5);
     }
 
@@ -69,47 +70,41 @@ class RealtimeTokenTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_joined_participant_can_subscribe_to_the_typing_channel(): void
+    public function test_connection_token_lists_live_channels_of_joined_conversations_only(): void
+    {
+        $user = User::factory()->create();
+        $joined = $this->privateConversation($user, User::factory()->create());
+        $alsoJoined = $this->privateConversation($user, User::factory()->create());
+        $this->privateConversation($user, User::factory()->create(), joined: false);
+        $this->privateConversation(User::factory()->create(), User::factory()->create());
+
+        $claims = $this->decode(
+            $this->actingAsUser($user)->postJson('/api/realtime/token')->assertOk()->json('token')
+        );
+
+        $this->assertEqualsCanonicalizing(
+            ["live:{$joined->id}", "live:{$alsoJoined->id}"],
+            $claims['channels'],
+        );
+    }
+
+    public function test_connection_token_has_no_channels_claim_without_conversations(): void
+    {
+        $claims = $this->decode(
+            $this->actingAsUser(User::factory()->create())->postJson('/api/realtime/token')->assertOk()->json('token')
+        );
+
+        $this->assertArrayNotHasKey('channels', $claims);
+    }
+
+    public function test_live_channels_cannot_be_subscribed_from_the_client(): void
     {
         $user = User::factory()->create();
         $conversation = $this->privateConversation($user, User::factory()->create());
-        $channel = "typing:{$conversation->id}";
 
-        $response = $this->actingAsUser($user)
-            ->postJson('/api/realtime/subscribe', ['channel' => $channel])
-            ->assertOk()
-            ->assertJsonPath('channel', $channel);
+        $this->actingAsUser($user);
 
-        $claims = $this->decode($response->json('token'));
-
-        $this->assertSame($user->id, $claims['sub']);
-        $this->assertSame($channel, $claims['channel']);
-    }
-
-    public function test_non_participant_cannot_subscribe_to_the_typing_channel(): void
-    {
-        $conversation = $this->privateConversation(User::factory()->create(), User::factory()->create());
-
-        $this->actingAsUser(User::factory()->create())
-            ->postJson('/api/realtime/subscribe', ['channel' => "typing:{$conversation->id}"])
-            ->assertForbidden();
-    }
-
-    public function test_participant_who_has_not_joined_cannot_subscribe_to_the_typing_channel(): void
-    {
-        $user = User::factory()->create();
-        $conversation = $this->privateConversation($user, User::factory()->create(), joined: false);
-
-        $this->actingAsUser($user)
-            ->postJson('/api/realtime/subscribe', ['channel' => "typing:{$conversation->id}"])
-            ->assertForbidden();
-    }
-
-    public function test_typing_channel_for_an_unknown_conversation_is_rejected(): void
-    {
-        $this->actingAsUser(User::factory()->create());
-
-        foreach (['typing:'.Str::uuid(), 'typing:not-a-uuid', 'typing:'] as $channel) {
+        foreach (["live:{$conversation->id}", "typing:{$conversation->id}", 'live:'.Str::uuid()] as $channel) {
             $this->postJson('/api/realtime/subscribe', ['channel' => $channel])
                 ->assertForbidden();
         }

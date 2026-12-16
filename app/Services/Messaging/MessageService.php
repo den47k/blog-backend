@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Repositories\Eloquent\ConversationRepository;
 use App\Repositories\Eloquent\MessageRepository;
 use App\Repositories\Eloquent\ParticipantRepository;
+use App\Services\Realtime\LiveChannelService;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Support\Facades\DB;
 use Throwable;
@@ -23,6 +24,7 @@ class MessageService
         private readonly ConversationRepository $conversationRepository,
         private readonly ParticipantRepository $participantRepository,
         private readonly AttachmentService $attachmentService,
+        private readonly LiveChannelService $liveChannels,
     ) {}
 
     public function getMessagesForConversation(Conversation $conversation, int $perPage = 30): CursorPaginator
@@ -65,6 +67,9 @@ class MessageService
 
                 if (is_null($participant->joined_at)) {
                     $this->participantRepository->markUnjoinedAsJoined($conversation);
+
+                    $participantIds = $participants->pluck('user_id')->all();
+                    DB::afterCommit(fn () => $this->liveChannels->subscribe($conversation->id, $participantIds));
 
                     if ($recipients->isNotEmpty()) {
                         $conversation->load(['participants.user', 'lastMessage.user', 'lastMessage.attachment']);
@@ -127,6 +132,9 @@ class MessageService
 
                 if (! $newLastMessage) {
                     $this->participantRepository->markAllUnjoined($conversation);
+
+                    $participantIds = $this->participantRepository->getAll($conversation)->pluck('user_id')->all();
+                    DB::afterCommit(fn () => $this->liveChannels->unsubscribe($conversation->id, $participantIds));
                 }
             }
 

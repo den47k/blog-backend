@@ -10,11 +10,14 @@
             "allow_subscribe_for_client": false
         },
         {
-            "name": "typing",
-            "presence": false,
+            "name": "live",
+            "presence": true,
+            "join_leave": true,
+            "force_push_join_leave": true,
             "history_size": 0,
             "allow_subscribe_for_client": false,
-            "allow_publish_for_subscriber": true
+            "allow_publish_for_subscriber": true,
+            "allow_presence_for_subscriber": true
         }
     ]
 }

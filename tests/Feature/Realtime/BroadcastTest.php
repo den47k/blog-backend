@@ -499,6 +499,87 @@ class BroadcastTest extends TestCase
         $this->assertSame([], $this->centrifugoPublicationsOf('user.updated'));
     }
 
+    // ---------------------------------------------------- live subscriptions
+
+    private function assertLiveCalls(string $method, Conversation $conversation, array $users): void
+    {
+        $calls = array_values(array_filter(
+            $this->centrifugoCalls($method),
+            fn (array $call) => $call['channel'] === "live:{$conversation->id}",
+        ));
+
+        $this->assertEqualsCanonicalizing(
+            array_map(fn (User $user) => $user->id, $users),
+            array_column($calls, 'user'),
+        );
+    }
+
+    public function test_first_message_subscribes_both_participants_to_the_live_channel(): void
+    {
+        $recipient = User::factory()->create();
+        $conversation = $this->privateConversation($this->author, $recipient, joined: false);
+
+        $this->actingAsUser($this->author)
+            ->postJson("/api/conversations/{$conversation->id}/messages", ['content' => 'hi'])
+            ->assertCreated();
+
+        $this->assertLiveCalls('subscribe', $conversation, [$this->author, $recipient]);
+    }
+
+    public function test_messages_in_a_joined_conversation_do_not_resubscribe(): void
+    {
+        $this->actingAsUser($this->author)
+            ->postJson("/api/conversations/{$this->conversation->id}/messages", ['content' => 'hi'])
+            ->assertCreated();
+
+        $this->assertSame([], $this->centrifugoCalls('subscribe'));
+    }
+
+    public function test_deleting_the_only_message_unsubscribes_both_participants(): void
+    {
+        $messageId = $this->actingAsUser($this->author)
+            ->postJson("/api/conversations/{$this->conversation->id}/messages", ['content' => 'only'])
+            ->assertCreated()
+            ->json('data.message.id');
+
+        $this->deleteJson("/api/conversations/{$this->conversation->id}/messages/{$messageId}")
+            ->assertOk();
+
+        $this->assertLiveCalls('unsubscribe', $this->conversation, [$this->author, $this->recipient]);
+    }
+
+    public function test_deleting_a_message_that_leaves_others_does_not_unsubscribe(): void
+    {
+        $this->message($this->conversation, $this->recipient);
+        $last = $this->message($this->conversation, $this->author);
+
+        $this->actingAsUser($this->author)
+            ->deleteJson("/api/conversations/{$this->conversation->id}/messages/{$last->id}")
+            ->assertOk();
+
+        $this->assertSame([], $this->centrifugoCalls('unsubscribe'));
+    }
+
+    public function test_deleting_a_conversation_unsubscribes_both_participants(): void
+    {
+        $this->actingAsUser($this->author)
+            ->deleteJson("/api/conversations/{$this->conversation->id}")
+            ->assertSuccessful();
+
+        $this->assertLiveCalls('unsubscribe', $this->conversation, [$this->author, $this->recipient]);
+    }
+
+    public function test_live_subscription_failures_do_not_fail_the_request(): void
+    {
+        $recipient = User::factory()->create();
+        $conversation = $this->privateConversation($this->author, $recipient, joined: false);
+        $this->centrifugoUnreachable();
+
+        $this->actingAsUser($this->author)
+            ->postJson("/api/conversations/{$conversation->id}/messages", ['content' => 'hi'])
+            ->assertCreated();
+    }
+
     // ------------------------------------------------- centrifugo unavailable
 
     public function test_sending_a_message_succeeds_when_centrifugo_is_unreachable(): void

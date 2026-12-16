@@ -6,6 +6,7 @@ use App\Broadcasting\CentrifugoBroadcaster;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Realtime\SubscribeRequest;
 use App\Services\Realtime\CentrifugoClient;
+use App\Services\Realtime\LiveChannelService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Broadcast;
@@ -14,14 +15,18 @@ class RealtimeTokenController extends Controller
 {
     public function __construct(
         private readonly CentrifugoClient $client,
+        private readonly LiveChannelService $liveChannels,
     ) {}
 
     public function connect(Request $request): JsonResponse
     {
-        $userId = (string) $request->user()->id;
+        $user = $request->user();
 
         return response()->json([
-            'token' => $this->client->generateConnectionToken($userId),
+            'token' => $this->client->generateConnectionToken(
+                (string) $user->id,
+                $this->liveChannels->channelsFor($user),
+            ),
             'url' => config('centrifugo.public_url'),
         ]);
     }

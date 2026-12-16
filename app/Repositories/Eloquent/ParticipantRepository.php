@@ -32,13 +32,13 @@ class ParticipantRepository
             ->exists();
     }
 
-    public function isJoined(string $conversationId, string $userId): bool
+    public function joinedConversationIds(User $user): array
     {
         return Participant::query()
-            ->where('conversation_id', $conversationId)
-            ->where('user_id', $userId)
+            ->where('user_id', $user->id)
             ->whereNotNull('joined_at')
-            ->exists();
+            ->pluck('conversation_id')
+            ->all();
     }
 
     public function markJoined(Participant $participant): void

@@ -15,7 +15,6 @@ return [
 
     'namespaces' => [
         'user' => 'user',
-        'typing' => 'typing',
     ],
 
     'http_timeout' => (int) env('CENTRIFUGO_HTTP_TIMEOUT', 3),

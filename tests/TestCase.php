@@ -135,6 +135,16 @@ abstract class TestCase extends BaseTestCase
         ));
     }
 
+    protected function centrifugoCalls(string $method): array
+    {
+        return Http::recorded(
+            fn (Request $request) => $request->url() === $this->centrifugoUrl().'/api/'.$method
+        )
+            ->map(fn (array $pair) => json_decode($pair[0]->body(), true, flags: JSON_THROW_ON_ERROR))
+            ->values()
+            ->all();
+    }
+
     private function centrifugoUrl(): string
     {
         return rtrim((string) config('centrifugo.url'), '/');

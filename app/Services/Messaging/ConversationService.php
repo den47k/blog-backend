@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Repositories\Eloquent\ConversationRepository;
 use App\Repositories\Eloquent\ParticipantRepository;
 use App\Repositories\Eloquent\UserRepository;
+use App\Services\Realtime\LiveChannelService;
 use Illuminate\Contracts\Pagination\CursorPaginator;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
@@ -19,6 +20,7 @@ class ConversationService
         private readonly UserRepository $userRepository,
         private readonly ParticipantRepository $participantRepository,
         private readonly AttachmentService $attachmentService,
+        private readonly LiveChannelService $liveChannels,
     ) {}
 
     public function getConversationsForUser(User $user, int $perPage = 20): CursorPaginator
@@ -77,6 +79,9 @@ class ConversationService
             $this->conversationRepository->delete($conversation);
 
             broadcast(new ConversationDeleted($conversationId, $recipients->all()));
+
+            $recipientIds = $recipients->pluck('id')->all();
+            DB::afterCommit(fn () => $this->liveChannels->unsubscribe($conversationId, $recipientIds));
         });
 
         $this->attachmentService->deleteForConversation($conversation->id);
