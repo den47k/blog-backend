@@ -12,6 +12,7 @@ class AuthenticatedUserResource extends UserResource
             'email' => $this->email,
             'isEmailVerified' => (bool) $this->email_verified_at,
             'twoFactorEnabled' => $this->hasTwoFactorEnabled(),
+            'hasPassword' => $this->password_changed_at !== null,
         ];
     }
 }

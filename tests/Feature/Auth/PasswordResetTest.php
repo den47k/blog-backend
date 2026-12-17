@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Auth;
 
+use App\Events\Auth\AuthAudited;
 use App\Models\User;
 use Database\Factories\UserFactory;
 use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Notification;
 use Tests\Concerns\InteractsWithAuth;
@@ -97,6 +99,22 @@ class PasswordResetTest extends TestCase
         $this->withoutBearer()
             ->postJson('/api/auth/login', ['email' => $user->email, 'password' => self::NEW_PASSWORD])
             ->assertOk();
+    }
+
+    public function test_reset_is_audited(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->requestToken($user);
+        Event::fake([AuthAudited::class]);
+
+        $this->postJson('/api/auth/password/reset', [
+            'token' => $token,
+            'email' => $user->email,
+            'password' => self::NEW_PASSWORD,
+            'password_confirmation' => self::NEW_PASSWORD,
+        ])->assertOk();
+
+        Event::assertDispatched(AuthAudited::class, fn (AuthAudited $e) => $e->action === 'password.reset' && $e->user->is($user));
     }
 
     public function test_a_reset_token_works_only_once(): void

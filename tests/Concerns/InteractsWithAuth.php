@@ -22,7 +22,7 @@ use PragmaRX\Google2FA\Google2FA;
 trait InteractsWithAuth
 {
     protected const AUTHENTICATED_USER_KEYS = [
-        'id', 'name', 'tag', 'avatar', 'email', 'isEmailVerified', 'twoFactorEnabled',
+        'id', 'name', 'tag', 'avatar', 'email', 'isEmailVerified', 'twoFactorEnabled', 'hasPassword',
     ];
 
     /** LoginSuccessSchema */

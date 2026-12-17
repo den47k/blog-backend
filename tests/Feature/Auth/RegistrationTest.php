@@ -94,7 +94,9 @@ class RegistrationTest extends TestCase
             'password_confirmation' => self::PASSWORD,
         ])
             ->assertUnprocessable()
-            ->assertJsonValidationErrors(['email']);
+            ->assertJsonValidationErrors([
+                'email' => 'This email is already registered.',
+            ]);
 
         Notification::assertNothingSent();
     }
