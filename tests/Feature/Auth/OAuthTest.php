@@ -14,16 +14,20 @@ use Laravel\Socialite\Contracts\Provider;
 use Laravel\Socialite\Facades\Socialite;
 use Laravel\Socialite\Two\User as SocialiteUser;
 use Mockery;
+use Tests\Concerns\AssertsApiContract;
 use Tests\Concerns\InteractsWithAuth;
 use Tests\TestCase;
 
 class OAuthTest extends TestCase
 {
-    use InteractsWithAuth;
+    use AssertsApiContract, InteractsWithAuth;
 
     private const STATE = 'test-state-nonce';
 
     private const PENDING_KEYS = ['status', 'registration_token', 'token_type', 'expires_in'];
+
+    /** wisp-app/packages/domain/src/auth.ts OAuthIdentitySchema */
+    private const IDENTITY_KEYS = ['id', 'provider', 'email', 'linkedAt', 'canUnlink'];
 
     protected function setUp(): void
     {
@@ -365,6 +369,195 @@ class OAuthTest extends TestCase
             ])
             ->assertUnprocessable()
             ->assertJsonValidationErrors(['oauth']);
+    }
+
+    // ------------------------------------------------------------ identities
+
+    public function test_identities_lists_only_the_users_own_identities(): void
+    {
+        $user = User::factory()->create(['password_changed_at' => now()]);
+        $github = $this->identityFor($user, 'github', 'gh-1');
+        $google = $this->identityFor($user, 'google', 'g-1');
+        $this->identityFor(User::factory()->create(), 'github', 'gh-other');
+
+        $response = $this->withBearer($this->tokenFor($user))
+            ->getJson('/api/auth/oauth/identities')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonStructure(['data' => ['*' => self::IDENTITY_KEYS]]);
+
+        $identities = collect($response->json('data'))->keyBy('id');
+
+        $this->assertSame(['github', 'google'], collect($response->json('data'))->pluck('provider')->all());
+        $this->assertSame(self::IDENTITY_KEYS, array_keys($identities[$github->id]));
+        $this->assertSame($user->email, $identities[$google->id]['email']);
+        $this->assertIsoDateTime($identities[$google->id]['linkedAt']);
+    }
+
+    public function test_identities_returns_an_empty_list_without_linked_accounts(): void
+    {
+        $this->withBearer($this->tokenFor(User::factory()->create()))
+            ->getJson('/api/auth/oauth/identities')
+            ->assertOk()
+            ->assertExactJson(['data' => []]);
+    }
+
+    public function test_identities_can_be_unlinked_when_another_identity_remains(): void
+    {
+        $user = User::factory()->create();
+        $this->identityFor($user, 'github', 'gh-1');
+        $this->identityFor($user, 'google', 'g-1');
+
+        $this->withBearer($this->tokenFor($user))
+            ->getJson('/api/auth/oauth/identities')
+            ->assertOk()
+            ->assertJsonPath('data.0.canUnlink', true)
+            ->assertJsonPath('data.1.canUnlink', true);
+    }
+
+    public function test_the_only_identity_cannot_be_unlinked_without_a_password(): void
+    {
+        $user = User::factory()->create();
+        $this->identityFor($user);
+
+        $this->withBearer($this->tokenFor($user))
+            ->getJson('/api/auth/oauth/identities')
+            ->assertOk()
+            ->assertJsonPath('data.0.canUnlink', false);
+    }
+
+    public function test_the_only_identity_can_be_unlinked_after_a_password_was_set(): void
+    {
+        $user = User::factory()->create(['password_changed_at' => now()]);
+        $this->identityFor($user);
+
+        $this->withBearer($this->tokenFor($user))
+            ->getJson('/api/auth/oauth/identities')
+            ->assertOk()
+            ->assertJsonPath('data.0.canUnlink', true);
+    }
+
+    public function test_identities_require_authentication(): void
+    {
+        $this->getJson('/api/auth/oauth/identities')->assertUnauthorized();
+    }
+
+    // ------------------------------------------------------------- connect
+
+    private function storeLinkState(string $provider, User $user): void
+    {
+        Cache::put('oauth:state:'.self::STATE, [
+            'provider' => $provider,
+            'issued_at' => time(),
+            'intent' => 'link',
+            'user_id' => $user->id,
+        ], 600);
+    }
+
+    private function linkCallback(string $provider, User $user)
+    {
+        return $this->withBearer($this->tokenFor($user))
+            ->postJson("/api/auth/oauth/{$provider}/link/callback", ['code' => 'abc', 'state' => self::STATE]);
+    }
+
+    public function test_link_redirect_remembers_the_user_in_the_state(): void
+    {
+        config(['services.github' => [
+            'client_id' => 'client-id',
+            'client_secret' => 'client-secret',
+            'redirect' => 'http://localhost:5173/oauth/callback/github',
+        ]]);
+        $user = User::factory()->create();
+
+        $url = $this->withBearer($this->tokenFor($user))
+            ->getJson('/api/auth/oauth/github/link')
+            ->assertOk()
+            ->json('url');
+
+        parse_str(parse_url($url, PHP_URL_QUERY), $query);
+        $state = Cache::get('oauth:state:'.$query['state']);
+
+        $this->assertSame('github', $state['provider']);
+        $this->assertSame('link', $state['intent']);
+        $this->assertSame($user->id, $state['user_id']);
+    }
+
+    public function test_link_callback_connects_the_provider_account_whatever_its_email(): void
+    {
+        $user = User::factory()->create();
+        $this->fakeProviderUser('github', 'gh-9', 'someone-else@example.com');
+        $this->storeLinkState('github', $user);
+
+        $this->linkCallback('github', $user)->assertNoContent();
+
+        $this->assertDatabaseHas('oauth_identities', [
+            'user_id' => $user->id,
+            'provider' => 'github',
+            'provider_user_id' => 'gh-9',
+            'provider_email' => 'someone-else@example.com',
+        ]);
+    }
+
+    public function test_link_callback_rejects_a_state_issued_to_another_user(): void
+    {
+        $user = User::factory()->create();
+        $this->fakeProviderUser('github', 'gh-9', 'x@example.com');
+        $this->storeLinkState('github', User::factory()->create());
+
+        $this->linkCallback('github', $user)->assertBadRequest();
+
+        $this->assertDatabaseCount('oauth_identities', 0);
+    }
+
+    public function test_link_callback_rejects_a_sign_in_state(): void
+    {
+        $user = User::factory()->create();
+        $this->fakeProviderUser('github', 'gh-9', 'x@example.com');
+        $this->storeState('github');
+
+        $this->linkCallback('github', $user)->assertBadRequest();
+    }
+
+    public function test_sign_in_callback_rejects_a_link_state(): void
+    {
+        $user = User::factory()->create();
+        $this->identityFor($user);
+        $this->fakeProviderUser('github', 'gh-1', $user->email);
+        $this->storeLinkState('github', $user);
+
+        $this->oauthCallback('github')->assertBadRequest();
+    }
+
+    public function test_link_callback_refuses_a_provider_account_linked_to_someone_else(): void
+    {
+        $user = User::factory()->create();
+        $this->identityFor(User::factory()->create(), 'github', 'gh-9');
+        $this->fakeProviderUser('github', 'gh-9', 'x@example.com');
+        $this->storeLinkState('github', $user);
+
+        $this->linkCallback('github', $user)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['identity']);
+    }
+
+    public function test_link_callback_refuses_a_second_account_of_the_same_provider(): void
+    {
+        $user = User::factory()->create();
+        $this->identityFor($user, 'github', 'gh-1');
+        $this->fakeProviderUser('github', 'gh-9', 'x@example.com');
+        $this->storeLinkState('github', $user);
+
+        $this->linkCallback('github', $user)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['identity']);
+
+        $this->assertSame(1, $user->oauthIdentities()->count());
+    }
+
+    public function test_link_routes_require_a_full_session(): void
+    {
+        $this->getJson('/api/auth/oauth/github/link')->assertUnauthorized();
+        $this->postJson('/api/auth/oauth/github/link/callback')->assertUnauthorized();
     }
 
     // ---------------------------------------------------------------- unlink

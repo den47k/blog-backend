@@ -17,6 +17,13 @@ Route::prefix('auth/oauth')->group(function () {
     });
 
     Route::middleware(['auth:sanctum', 'abilities:*'])->group(function () {
+        Route::middleware('throttle:auth-oauth')->group(function () {
+            Route::get('{provider}/link', [OAuthController::class, 'linkRedirect'])
+                ->where('provider', 'google|github');
+            Route::post('{provider}/link/callback', [OAuthController::class, 'linkCallback'])
+                ->where('provider', 'google|github');
+        });
+        Route::get('identities', [OAuthController::class, 'identities']);
         Route::delete('identities/{id}', [OAuthController::class, 'unlink'])->whereUuid('id');
     });
 });

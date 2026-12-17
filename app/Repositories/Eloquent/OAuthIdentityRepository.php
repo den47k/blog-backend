@@ -4,6 +4,7 @@ namespace App\Repositories\Eloquent;
 
 use App\Models\OAuthIdentity;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Collection;
 
 class OAuthIdentityRepository
 {
@@ -11,6 +12,20 @@ class OAuthIdentityRepository
     {
         return OAuthIdentity::where('provider', $provider)
             ->where('provider_user_id', $providerUid)
+            ->first();
+    }
+
+    public function allForUser(User $user): Collection
+    {
+        return OAuthIdentity::where('user_id', $user->id)
+            ->orderBy('provider')
+            ->get();
+    }
+
+    public function findForUserByProvider(User $user, string $provider): ?OAuthIdentity
+    {
+        return OAuthIdentity::where('user_id', $user->id)
+            ->where('provider', $provider)
             ->first();
     }
 
