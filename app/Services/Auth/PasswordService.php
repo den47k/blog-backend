@@ -19,6 +19,19 @@ class PasswordService
         private readonly TokenService $tokenService,
     ) {}
 
+    public function verifyCredentials(string $email, string $password): User
+    {
+        $user = $this->userRepository->findByEmail($email);
+
+        if (! $user || ! Hash::check($password, $user->password)) {
+            throw ValidationException::withMessages([
+                'email' => [trans('auth.failed')],
+            ]);
+        }
+
+        return $user;
+    }
+
     public function sendResetLink(string $email): void
     {
         Password::sendResetLink(['email' => $email]);

@@ -7,8 +7,8 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Resources\User\AuthenticatedUserResource;
 use App\Http\Responses\AuthResponse;
-use App\Services\Auth\CredentialAuthenticator;
 use App\Services\Auth\DeviceService;
+use App\Services\Auth\PasswordService;
 use App\Services\Auth\TokenService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,7 +16,7 @@ use Illuminate\Http\Request;
 class SessionController extends Controller
 {
     public function __construct(
-        private readonly CredentialAuthenticator $credentialAuthenticator,
+        private readonly PasswordService $passwordService,
         private readonly TokenService $tokenService,
         private readonly DeviceService $deviceService,
     ) {}
@@ -25,7 +25,7 @@ class SessionController extends Controller
     {
         $credentials = $request->credentials();
 
-        $user = $this->credentialAuthenticator->authenticate($credentials['email'], $credentials['password']);
+        $user = $this->passwordService->verifyCredentials($credentials['email'], $credentials['password']);
 
         if ($user->status !== UserStatus::Active) {
             return response()->json([
